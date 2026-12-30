@@ -1911,6 +1911,9 @@ static void translate_insn(DisasContextBase *db, CPUState *cs)
         db->pc_next = next;
         return;
     }
+    if (getenv("PI32_BENCH_MARKERS")) {
+        gen_helper_pi32v2_packet(tcg_env, tcg_constant_i32(here), tcg_constant_i32(here + span));
+    }
     /* A REP body is straight-line code: emit speculatively and replace a
      * control transfer with the unsupported-instruction fault. */
     TCGOp *body_start = d->repeating ? tcg_last_op() : NULL;

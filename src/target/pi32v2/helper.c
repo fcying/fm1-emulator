@@ -75,6 +75,8 @@ void HELPER(pi32v2_trace)(CPUPi32v2State *env, uint32_t pc)
             env->gpr[0], env->gpr[1], env->gpr[2], env->gpr[3], env->spr[RETS], env->in_irq);
 }
 
+#include "bench-packet.inc"
+
 void HELPER(pi32v2_budget)(CPUPi32v2State *env)
 {
     helper_fail(env, "instruction limit reached");

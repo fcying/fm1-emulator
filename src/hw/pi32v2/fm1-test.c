@@ -256,6 +256,23 @@ static G_NORETURN void hold_checkpoint(CPUPi32v2State *e)
 void fm1_poc_finish(CPUPi32v2State *e)
 {
     FM1PocState *m = PI32V2_CPU(env_cpu(e))->machine;
+    const char *output = getenv("PI32_BENCH_RESULT");
+    if (output) {
+        uint8_t buffer[16384];
+        for (unsigned offset = 0; offset < sizeof(buffer); offset += 4) {
+            uint32_t word = ldl_le_phys(&address_space_memory, 0x01c08000 + offset);
+            stl_le_p(buffer + offset, word);
+        }
+        FILE *result = fopen(output, "wb");
+        if (!result) {
+            pi32v2_fail(e, "cannot create result");
+        }
+        size_t written = fwrite(buffer, 1, sizeof(buffer), result);
+        int status = fclose(result);
+        if (written != sizeof(buffer) || status) {
+            pi32v2_fail(e, "cannot save result");
+        }
+    }
     if (m->application || m->felucca_fixture || m->alnk_probe) {
         fm1_poc_fault(e, "checkpoint reached");
         exit(EXIT_SUCCESS);
