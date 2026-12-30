@@ -45,6 +45,31 @@ The firmware console appears in your terminal and accepts typed commands.
 For Felucca, try `help` or `status`. Use `--no-audio` for silence or
 `--headless` for a console-only session. See `./emulator --help` for options.
 
+## Trusted bare-metal guests (benchmark branch)
+
+Build an R3 program with the vendor compiler, `guest/crt0.S`, `guest/semihost.c`
+(`-ffreestanding -fno-builtin`) and `guest/pi32v2.ld`. Link against the vendor
+C and compiler runtime archives. Run from the directory containing the guest's
+input files:
+
+```sh
+python3 guest/pi32v2.py --emulator ./emulator --tools /path/to/pi32v2/bin program.elf arg1
+```
+
+Omit `--tools` for a flat NOR image. The launcher starts at `0x02000120` and
+passes whitespace-separated arguments to `main`. It enables **read access to
+host files with the emulator user's permissions**. Only run trusted images.
+This is a fork-specific ABI, not an emulation of a physical FM-1 debug trap.
+Ordinary firmware runs do not enable it.
+
+With `PI32_SEMIHOSTING=1` and `-append diag`, a single CPU gets 11 MiB of
+scratch RAM at `0x04000000`, a packet counter at `0x04b00000` (low 32 bits)
+and a mailbox at `0x04b00004`. A word store to the mailbox passes a guest
+pointer to four little-endian words: operation, arg0, arg1, arg2. The result
+replaces the operation synchronously. The guest runtime implements read-only
+files, console output, arguments and process exit. Tracing is optional and
+independent of file access.
+
 ## Build
 
 Install [mise](https://mise.jdx.dev); on macOS also the Xcode Command Line

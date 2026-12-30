@@ -281,6 +281,51 @@ static const MemoryRegionOps product_count_ops = {
     .impl = {.min_access_size = 4, .max_access_size = 4},
 };
 
+static void semihost_exit(CPUPi32v2State *env, int status)
+{
+    if (getenv("PI32_BENCH_MARKERS")) {
+        pi32v2_product_trace_finish(env);
+    }
+    exit(status & 255);
+}
+
+#include "semihost.inc"
+
+static void semihost_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
+{
+    if (offset != 4) {
+        pi32v2_fail(opaque, "write to read-only packet counter");
+    }
+    semihost_request(opaque, value);
+}
+
+static const MemoryRegionOps semihost_ops = {
+    .read = product_count_read,
+    .write = semihost_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+    .impl = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void guest_workspace(FM1PocState *m, bool semihosting)
+{
+    CPUPi32v2State *env = &m->cpu->env;
+    memory_region_init_ram(&m->product_ram, NULL, "guest.ram",
+                           PRODUCT_COUNT_BASE - PRODUCT_WORK_BASE, &error_fatal);
+    memory_region_add_subregion(get_system_memory(), PRODUCT_WORK_BASE, &m->product_ram);
+    const MemoryRegionOps *ops = &product_count_ops;
+    unsigned size = 4;
+    if (semihosting) {
+        ops = &semihost_ops;
+        size = 8;
+    }
+    memory_region_init_io(&m->product_count, OBJECT(m), ops, env, "guest.control", size);
+    memory_region_add_subregion(get_system_memory(), PRODUCT_COUNT_BASE, &m->product_count);
+    if (!semihosting || getenv("PI32_BENCH_MARKERS")) {
+        pi32v2_product_trace_init(env);
+    }
+}
+
 static void product_start(FM1PocState *m, const char *path) {
     CPUPi32v2State *env = &m->cpu->env;
     m->product_log = getenv("PI32_PRODUCT_LOG");
@@ -310,14 +355,7 @@ static void product_start(FM1PocState *m, const char *path) {
     }
     memory_region_add_subregion(get_system_memory(), PRODUCT_INPUT_BASE, &m->product_input);
 
-    /* Fresh QEMU RAM is zeroed, including the last MiB used for stdout. */
-    memory_region_init_ram(&m->product_ram, NULL, "product.ram",
-                           PRODUCT_COUNT_BASE - PRODUCT_WORK_BASE, &error_fatal);
-    memory_region_add_subregion(get_system_memory(), PRODUCT_WORK_BASE, &m->product_ram);
-    memory_region_init_io(&m->product_count, OBJECT(m), &product_count_ops, env,
-                          "product.packet-counter", 4);
-    memory_region_add_subregion(get_system_memory(), PRODUCT_COUNT_BASE, &m->product_count);
-    pi32v2_product_trace_init(env);
+    guest_workspace(m, false);
 }
 
 static void product_finish(FM1PocState *m, CPUPi32v2State *env) {
@@ -939,7 +977,12 @@ void fm1_test_seed_ram(FM1PocState *m)
 void fm1_test_start(FM1PocState *m)
 {
     const char *input = getenv("PI32_PRODUCT_INPUT");
-    if (input) {
+    if (g_strcmp0(getenv("PI32_SEMIHOSTING"), "1") == 0) {
+        if (input || m->cpu1 || g_strcmp0(MACHINE(m)->kernel_cmdline, "diag")) {
+            pi32v2_fail(&m->cpu->env, "semihosting requires a single-CPU diagnostic guest");
+        }
+        guest_workspace(m, true);
+    } else if (input) {
         product_start(m, input);
     }
     if (m->adc_reset_count) {
