@@ -253,11 +253,94 @@ static G_NORETURN void hold_checkpoint(CPUPi32v2State *e)
     cpu_loop_exit_noexc(env_cpu(e));
 }
 
+/* Product benchmark only: the guest owns the workspace, simulated flash
+ * contents and text formatting. Keep these separate from the board SRAM. */
+enum {
+    PRODUCT_WORK_BASE = 0x04000000,
+    PRODUCT_LOG_BASE = 0x04a00000,
+    PRODUCT_COUNT_BASE = 0x04b00000,
+    PRODUCT_INPUT_BASE = 0x05000000,
+    PRODUCT_INPUT_LIMIT = 16 * 1024 * 1024,
+};
+
+static uint64_t product_count_read(void *opaque, hwaddr offset, unsigned size) {
+    CPUPi32v2State *env = opaque;
+    /* Guest deltas use unsigned subtraction, including across a wrap. */
+    return (uint32_t)env->instructions;
+}
+
+static void product_count_write(void *opaque, hwaddr offset, uint64_t value, unsigned size) {
+    pi32v2_fail(opaque, "write to read-only product packet counter");
+}
+
+static const MemoryRegionOps product_count_ops = {
+    .read = product_count_read,
+    .write = product_count_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+    .impl = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void product_start(FM1PocState *m, const char *path) {
+    CPUPi32v2State *env = &m->cpu->env;
+    m->product_log = getenv("PI32_PRODUCT_LOG");
+    if (m->cpu1 || !m->product_log || !*m->product_log) {
+        pi32v2_fail(env, "product benchmark requires one CPU and PI32_PRODUCT_LOG");
+    }
+
+    /* Bound the file before allocating and read directly into guest ROM. */
+    FILE *input = fopen(path, "rb");
+    struct stat st;
+    if (!input) {
+        pi32v2_fail(env, "cannot open product input");
+    }
+    int status = fstat(fileno(input), &st);
+    if (status || !S_ISREG(st.st_mode) ||
+        st.st_size <= 0 || st.st_size > PRODUCT_INPUT_LIMIT) {
+        pi32v2_fail(env, "expected a nonempty product input file of at most 16 MiB");
+    }
+    size_t length = st.st_size;
+    memory_region_init_rom(&m->product_input, NULL, "product.input", length, &error_fatal);
+    void *dest = memory_region_get_ram_ptr(&m->product_input);
+    bool complete = fread(dest, 1, length, input) == length &&
+                    fgetc(input) == EOF && !ferror(input);
+    status = fclose(input);
+    if (status || !complete) {
+        pi32v2_fail(env, "cannot read exact product input length");
+    }
+    memory_region_add_subregion(get_system_memory(), PRODUCT_INPUT_BASE, &m->product_input);
+
+    /* Fresh QEMU RAM is zeroed, including the last MiB used for stdout. */
+    memory_region_init_ram(&m->product_ram, NULL, "product.ram",
+                           PRODUCT_COUNT_BASE - PRODUCT_WORK_BASE, &error_fatal);
+    memory_region_add_subregion(get_system_memory(), PRODUCT_WORK_BASE, &m->product_ram);
+    memory_region_init_io(&m->product_count, OBJECT(m), &product_count_ops, env,
+                          "product.packet-counter", 4);
+    memory_region_add_subregion(get_system_memory(), PRODUCT_COUNT_BASE, &m->product_count);
+    pi32v2_product_trace_init(env);
+}
+
+static void product_finish(FM1PocState *m, CPUPi32v2State *env) {
+    const char *ram = memory_region_get_ram_ptr(&m->product_ram);
+    const char *text = ram + (PRODUCT_LOG_BASE - PRODUCT_WORK_BASE);
+    const char *end = memchr(text, '\0', PRODUCT_COUNT_BASE - PRODUCT_LOG_BASE);
+    if (!end) {
+        pi32v2_fail(env, "unterminated product log");
+    }
+    bool saved = g_file_set_contents(m->product_log, text, end - text, NULL);
+    if (!saved) {
+        pi32v2_fail(env, "cannot save product log");
+    }
+    pi32v2_product_trace_finish(env);
+}
+
 void fm1_poc_finish(CPUPi32v2State *e)
 {
     FM1PocState *m = PI32V2_CPU(env_cpu(e))->machine;
     const char *output = getenv("PI32_BENCH_RESULT");
-    if (output) {
+    if (m->product_log) {
+        product_finish(m, e);
+    } else if (output) {
         uint8_t buffer[16384];
         for (unsigned offset = 0; offset < sizeof(buffer); offset += 4) {
             uint32_t word = ldl_le_phys(&address_space_memory, 0x01c08000 + offset);
@@ -855,6 +938,10 @@ void fm1_test_seed_ram(FM1PocState *m)
 
 void fm1_test_start(FM1PocState *m)
 {
+    const char *input = getenv("PI32_PRODUCT_INPUT");
+    if (input) {
+        product_start(m, input);
+    }
     if (m->adc_reset_count) {
         m->adc_reset_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, adc_test_reset, m);
         timer_mod_ns(m->adc_reset_timer, m->adc_reset_times[0]);

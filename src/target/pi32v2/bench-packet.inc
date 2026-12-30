@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "product-observer.inc"
+
 /* Single CPU only. Count executed packets at runtime, not translated blocks. */
 void HELPER(pi32v2_packet)(CPUPi32v2State *env, uint32_t address, uint32_t next)
 {
@@ -8,6 +10,10 @@ void HELPER(pi32v2_packet)(CPUPi32v2State *env, uint32_t address, uint32_t next)
     static unsigned markers[4], index, window, prev, fallthrough;
     static uint64_t begin;
     static FILE *file;
+    if (product_trace.file) {
+        product_packet(env, address, next);
+        return;
+    }
     if (!file) {
         int parsed = sscanf(getenv("PI32_BENCH_MARKERS"), "%x:%x:%x:%x",
                             &markers[0], &markers[1], &markers[2], &markers[3]);

@@ -18,6 +18,7 @@ typedef struct PiDisasContext {
 } PiDisasContext;
 static TCGv_i32 gpr[16], spr[16], pc;
 static TCGv_i64 instructions;
+static bool bench_packets;
 #define DISAS_EXIT DISAS_TARGET_0
 static uint32_t instruction_end(PiDisasContext *d, uint32_t here);
 static unsigned operation_size(uint16_t op);
@@ -25,6 +26,7 @@ static int parallel_writes(PiDisasContext *d, uint32_t here, uint16_t op);
 
 void pi32v2_translate_init(void)
 {
+    bench_packets = getenv("PI32_BENCH_MARKERS") != NULL;
     static const char *const names[] = {
         "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
         "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
@@ -1911,7 +1913,7 @@ static void translate_insn(DisasContextBase *db, CPUState *cs)
         db->pc_next = next;
         return;
     }
-    if (getenv("PI32_BENCH_MARKERS")) {
+    if (bench_packets) {
         gen_helper_pi32v2_packet(tcg_env, tcg_constant_i32(here), tcg_constant_i32(here + span));
     }
     /* A REP body is straight-line code: emit speculatively and replace a

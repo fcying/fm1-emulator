@@ -40,6 +40,8 @@ struct FM1PocState {
     MachineState parent_obj;
     Pi32v2CPU *cpu;
     Pi32v2CPU *cpu1;
+    MemoryRegion product_ram, product_input, product_count;
+    const char *product_log;
     MemoryRegion irq_mmio, gpio_mmio, iomap_mmio;
     MemoryRegion irq1_mmio, core_control_mmio, src_mmio, rand_mmio;
     uint32_t src[9];
